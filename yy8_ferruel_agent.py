@@ -57,11 +57,12 @@ def save_state(state_path: Path, state: dict[str, Any]) -> None:
 
 def parse_ddmmyyyy_to_iso(raw_date: str) -> str:
     s = raw_date.strip()
-    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
-        return s
-    m = re.match(r"^(\d{2})[-/](\d{2})[-/](\d{4})$", s)
-    if m:
-        return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+    m_ymd = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$", s)
+    if m_ymd:
+        return f"{m_ymd.group(1)}-{int(m_ymd.group(2)):02d}-{int(m_ymd.group(3)):02d}"
+    m_dmy = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$", s)
+    if m_dmy:
+        return f"{m_dmy.group(3)}-{int(m_dmy.group(2)):02d}-{int(m_dmy.group(1)):02d}"
     return ""
 
 
@@ -181,15 +182,27 @@ def parse_csv_row(values: list[str], headers: list[str]) -> dict[str, str] | Non
     if not values or all(not v.strip() for v in values):
         return None
     row_map: dict[str, str] = {}
+    row_lower: dict[str, str] = {}
     for idx, h in enumerate(headers):
         key = h.strip()
-        row_map[key] = values[idx].strip() if idx < len(values) else ""
+        val = values[idx].strip() if idx < len(values) else ""
+        row_map[key] = val
+        row_lower[key.lower()] = val
 
-    raw_date = row_map.get("DATE", "")
+    def get_col(*names: str) -> str:
+        for n in names:
+            if n in row_map and row_map[n]:
+                return row_map[n]
+            nl = n.lower()
+            if nl in row_lower and row_lower[nl]:
+                return row_lower[nl]
+        return ""
+
+    raw_date = get_col("DATE", "Date")
     iso_date = parse_ddmmyyyy_to_iso(raw_date)
     if not iso_date:
         return None
-    rec_time = row_map.get("TIME", "")
+    rec_time = get_col("TIME", "Time")
     if not rec_time:
         return None
 
@@ -198,24 +211,24 @@ def parse_csv_row(values: list[str], headers: list[str]) -> dict[str, str] | Non
         "displayDate": raw_date,
         "recordTime": rec_time,
         "shift": compute_shift_from_time(rec_time),
-        "partNumber": row_map.get("Part Number", ""),
-        "lotNo": row_map.get("Lot No.", ""),
-        "circuitNo": row_map.get("Circuit No.", ""),
-        "wireType": row_map.get("Wire Type", ""),
-        "innerFerruel": row_map.get("Inner Ferruel", ""),
-        "outerFerruel": row_map.get("Outer Ferruel", ""),
-        "innerPresence": row_map.get("Inner Ferruel Presence", ""),
-        "outerPresence": row_map.get("Outer Ferruel Presence", ""),
-        "crimpHeightMin": row_map.get("Crimp Height Min.", ""),
-        "crimpHeightMax": row_map.get("Crimp Height Max.", ""),
-        "crimpHeightObserved": row_map.get("Crimp Height Observed", ""),
-        "pullForceMin": row_map.get("Pull Force Min.", ""),
-        "pullForceMax": row_map.get("Pull Force Max.", ""),
-        "pullForceObserve": row_map.get("Pull Force Observe", ""),
-        "visualCheck1": row_map.get("Crimping VIisual Check-1", "") or row_map.get("Crimping Visual Check-1", ""),
-        "visualCheck2": row_map.get("Crimping VIisual Check-2", "") or row_map.get("Crimping Visual Check-2", ""),
-        "remark": row_map.get("REMARK", ""),
-        "imageLabel": row_map.get("image", ""),
+        "partNumber": get_col("Part Number"),
+        "lotNo": get_col("Lot No.", "Lot No"),
+        "circuitNo": get_col("Circuit No.", "Circuit No"),
+        "wireType": get_col("Wire Type"),
+        "innerFerruel": get_col("Inner Ferruel", "Inner Ferrule"),
+        "outerFerruel": get_col("Outer Ferruel", "Outer Ferrule"),
+        "innerPresence": get_col("Inner Ferruel Presence", "Inner Ferrule Presence"),
+        "outerPresence": get_col("Outer Ferruel Presence", "Outer Ferrule Presence"),
+        "crimpHeightMin": get_col("Crimp Height Min."),
+        "crimpHeightMax": get_col("Crimp Height Max."),
+        "crimpHeightObserved": get_col("Crimp Height Observed"),
+        "pullForceMin": get_col("Pull Force Min."),
+        "pullForceMax": get_col("Pull Force Max."),
+        "pullForceObserve": get_col("Pull Force Observe", "Pull Force Observed"),
+        "visualCheck1": get_col("Crimping VIisual Check-1", "Crimping Visual Check-1"),
+        "visualCheck2": get_col("Crimping VIisual Check-2", "Crimping Visual Check-2"),
+        "remark": get_col("REMARK", "Remark"),
+        "imageLabel": get_col("image", "Image"),
     }
 
 
@@ -342,14 +355,21 @@ def sync_once(
         if file_size == prev_offset:
             continue
 
+        print(f"[YY8] Reading {csv_path.name} (offset {prev_offset} -> {file_size} bytes)...", flush=True)
+
         with csv_path.open("rb") as fh:
             fh.seek(prev_offset)
             raw_chunk = fh.read()
             last_nl = raw_chunk.rfind(b"\n")
             if last_nl == -1:
-                continue
-            complete_bytes = raw_chunk[: last_nl + 1]
-            new_offset = prev_offset + last_nl + 1
+                # If file has data without trailing newline on single chunk, still process it if >0 bytes
+                if not raw_chunk.strip():
+                    continue
+                complete_bytes = raw_chunk
+                new_offset = prev_offset + len(raw_chunk)
+            else:
+                complete_bytes = raw_chunk[: last_nl + 1]
+                new_offset = prev_offset + last_nl + 1
 
         text = complete_bytes.decode("utf-8", errors="replace").lstrip("\ufeff")
         reader = csv.reader(io.StringIO(text))
@@ -387,9 +407,15 @@ def sync_once(
             return True
 
         sync_ok = True
+        unparsed_count = 0
+        sample_unparsed: list[str] | None = None
         for values in reader:
             parsed = parse_csv_row(values, headers)
             if not parsed:
+                if values and any(v.strip() for v in values):
+                    unparsed_count += 1
+                    if sample_unparsed is None:
+                        sample_unparsed = values[:5]
                 continue
             if parsed["recordDate"] < min_date:
                 total_skipped_old += 1
@@ -413,6 +439,9 @@ def sync_once(
         if sync_ok:
             sync_ok = flush_batch()
 
+        if unparsed_count > 0:
+            print(f"[WARN] {csv_path.name}: skipped {unparsed_count} unparsed row(s), sample={sample_unparsed}", file=sys.stderr, flush=True)
+
         if sync_ok:
             offsets[key] = {"offset": new_offset, "headers": headers}
 
@@ -424,6 +453,7 @@ def main() -> int:
     parser.add_argument("--config", default=str(Path(__file__).with_name("config.json")), help="Path to config.json")
     parser.add_argument("--once", action="store_true", help="Run one sync pass and exit")
     parser.add_argument("--dry-run", action="store_true", help="Parse and match without HTTP POST or saving state")
+    parser.add_argument("--reset", action="store_true", help="Reset saved offsets/state and re-sync from byte 0")
     args = parser.parse_args()
 
     cfg = load_config(Path(args.config))
@@ -432,7 +462,10 @@ def main() -> int:
     if not state_path.is_absolute():
         state_path = Path(args.config).resolve().parent / state_path
 
-    state = {"offsets": {}, "uploaded_images": []} if args.dry_run else load_state(state_path)
+    if args.reset or args.dry_run:
+        state = {"offsets": {}, "uploaded_images": []}
+    else:
+        state = load_state(state_path)
     img_cache = ImageIndexCache(yy8_dir)
     poll_sec = float(cfg.get("poll_interval_sec", 2.0))
 
