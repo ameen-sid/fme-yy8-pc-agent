@@ -23,6 +23,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+AGENT_STATE_VERSION = 2
+
 RE_IMAGE_NAME = re.compile(
     r"^(OK|NG)_\d+_(\d{3})_(OK|NG)_([A-Za-z]{3}\d{6})_(\d{6})\.(?:jpe?g|png)$",
     re.IGNORECASE,
@@ -35,17 +37,18 @@ def load_config(config_path: Path) -> dict[str, Any]:
 
 
 def load_state(state_path: Path) -> dict[str, Any]:
+    empty = {"version": AGENT_STATE_VERSION, "offsets": {}, "uploaded_images": []}
     if not state_path.exists():
-        return {"offsets": {}, "uploaded_images": []}
+        return empty
     try:
         data = json.loads(state_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return {"offsets": {}, "uploaded_images": []}
+        if not isinstance(data, dict) or data.get("version") != AGENT_STATE_VERSION:
+            return empty
         data.setdefault("offsets", {})
         data.setdefault("uploaded_images", [])
         return data
     except (OSError, ValueError):
-        return {"offsets": {}, "uploaded_images": []}
+        return empty
 
 
 def save_state(state_path: Path, state: dict[str, Any]) -> None:
@@ -494,8 +497,8 @@ def main() -> int:
     if not state_path.is_absolute():
         state_path = Path(args.config).resolve().parent / state_path
 
-    if args.reset or args.dry_run:
-        state = {"offsets": {}, "uploaded_images": []}
+    if args.reset or args.dry_run or cfg.get("reset_on_start"):
+        state = {"version": AGENT_STATE_VERSION, "offsets": {}, "uploaded_images": []}
     else:
         state = load_state(state_path)
     img_cache = ImageIndexCache(yy8_dir)
