@@ -178,17 +178,32 @@ class ImageIndexCache:
         entries = self._get_folder_entries(status, folder_date)
         best_path: Path | None = None
         best_diff = 999999
+        # Allow +-240s (4 min) to handle PLC vs camera PC clock offset
+        max_window = 300 if status == "NG" else 240
         for e in entries:
             if e["cam"] != cam:
                 continue
-            diff = e["sec"] - target_sec
-            # Camera saves typically within -5s .. +15s of PLC CSV timestamp
-            if -5 <= diff <= 15:
-                abs_diff = abs(diff)
-                if abs_diff < best_diff:
-                    best_diff = abs_diff
-                    best_path = e["path"]
+            abs_diff = abs(e["sec"] - target_sec)
+            if abs_diff <= max_window and abs_diff < best_diff:
+                best_diff = abs_diff
+                best_path = e["path"]
         return best_path
+
+
+def format_numeric_str(val: str) -> str:
+    s = val.strip()
+    if not s:
+        return ""
+    try:
+        num = float(s)
+    except ValueError:
+        return s
+    if num.is_integer():
+        return str(int(num))
+    formatted = f"{num:.4f}".rstrip("0").rstrip(".")
+    if "." in formatted and len(formatted.split(".")[1]) == 1:
+        formatted += "0"
+    return formatted
 
 
 def parse_csv_row(values: list[str], headers: list[str]) -> dict[str, str] | None:
@@ -232,12 +247,12 @@ def parse_csv_row(values: list[str], headers: list[str]) -> dict[str, str] | Non
         "outerFerruel": get_col("Outer Ferruel", "Outer Ferrule"),
         "innerPresence": get_col("Inner Ferruel Presence", "Inner Ferrule Presence"),
         "outerPresence": get_col("Outer Ferruel Presence", "Outer Ferrule Presence"),
-        "crimpHeightMin": get_col("Crimp Height Min."),
-        "crimpHeightMax": get_col("Crimp Height Max."),
-        "crimpHeightObserved": get_col("Crimp Height Observed"),
-        "pullForceMin": get_col("Pull Force Min."),
-        "pullForceMax": get_col("Pull Force Max."),
-        "pullForceObserve": get_col("Pull Force Observe", "Pull Force Observed"),
+        "crimpHeightMin": format_numeric_str(get_col("Crimp Height Min.")),
+        "crimpHeightMax": format_numeric_str(get_col("Crimp Height Max.")),
+        "crimpHeightObserved": format_numeric_str(get_col("Crimp Height Observed")),
+        "pullForceMin": format_numeric_str(get_col("Pull Force Min.")),
+        "pullForceMax": format_numeric_str(get_col("Pull Force Max.")),
+        "pullForceObserve": format_numeric_str(get_col("Pull Force Observe", "Pull Force Observed")),
         "visualCheck1": get_col("Crimping VIisual Check-1", "Crimping Visual Check-1"),
         "visualCheck2": get_col("Crimping VIisual Check-2", "Crimping Visual Check-2"),
         "remark": get_col("REMARK", "Remark"),
