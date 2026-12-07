@@ -109,10 +109,23 @@ class ImageIndexCache:
         self._cache: dict[tuple[str, str], tuple[int, list[dict[str, Any]]]] = {}
 
     def _find_result_dirs(self) -> dict[str, Path]:
+        candidates = [self.yy8_dir, self.yy8_dir.parent]
         ok_dir = self.yy8_dir / "Results _OK"
-        if not ok_dir.exists():
-            ok_dir = self.yy8_dir / "Results_OK"
         ng_dir = self.yy8_dir / "Results_NG"
+        for base in candidates:
+            for name in ("Results _OK", "Results_OK"):
+                p = base / name
+                if p.exists():
+                    ok_dir = p
+                    break
+            else:
+                continue
+            break
+        for base in candidates:
+            p = base / "Results_NG"
+            if p.exists():
+                ng_dir = p
+                break
         return {"OK": ok_dir, "NG": ng_dir}
 
     def _dir_sig(self, folder: Path) -> int:
@@ -376,8 +389,12 @@ def sync_once(
 
         if headers is None:
             for row in reader:
-                if row and any(c.strip() for c in row):
-                    headers = [c.strip() for c in row]
+                if not row:
+                    continue
+                cols = [c.strip() for c in row]
+                cols_lower = {c.lower() for c in cols if c}
+                if "date" in cols_lower and "time" in cols_lower:
+                    headers = cols
                     break
             if not headers:
                 continue
