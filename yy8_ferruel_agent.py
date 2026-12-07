@@ -273,24 +273,44 @@ def attach_images_to_record(
     return out, approx_bytes
 
 
+def discover_csv_files(yy8_dir: Path) -> list[Path]:
+    """Find CSV files under <yy8_dir>/Furukawa or anywhere under <yy8_dir>."""
+    if not yy8_dir.exists():
+        return []
+    furukawa_dir = yy8_dir / "Furukawa"
+    csv_files = sorted(furukawa_dir.glob("*.csv")) if furukawa_dir.exists() else []
+    if not csv_files:
+        csv_files = sorted(yy8_dir.rglob("*.csv"))
+    return csv_files
+
+
 def sync_once(
     cfg: dict[str, Any],
     state: dict[str, Any],
     img_cache: ImageIndexCache,
     dry_run: bool = False,
+    warn_state: dict[str, bool] | None = None,
 ) -> tuple[int, int]:
     yy8_dir = Path(cfg["yy8_dir"])
     furukawa_dir = yy8_dir / "Furukawa"
     if not yy8_dir.exists():
-        print(f"[WARN] yy8_dir does not exist: {yy8_dir}", file=sys.stderr, flush=True)
+        if warn_state is None or not warn_state.get("missing_dir"):
+            print(f"[WARN] Folder not found (yy8_dir): {yy8_dir}", file=sys.stderr, flush=True)
+            if warn_state is not None:
+                warn_state["missing_dir"] = True
         return 0, 0
-    csv_files = sorted(furukawa_dir.glob("*.csv")) if furukawa_dir.exists() else []
+    if warn_state is not None:
+        warn_state["missing_dir"] = False
+
+    csv_files = discover_csv_files(yy8_dir)
     if not csv_files:
-        # Fallback: search directly in yy8_dir or nested subfolders
-        csv_files = sorted(yy8_dir.rglob("*.csv"))
-    if not csv_files:
-        print(f"[WARN] No CSV files found under {furukawa_dir} or {yy8_dir}", file=sys.stderr, flush=True)
+        if warn_state is None or not warn_state.get("no_csv"):
+            print(f"[WARN] No CSV files found under: {furukawa_dir} (or {yy8_dir})", file=sys.stderr, flush=True)
+            if warn_state is not None:
+                warn_state["no_csv"] = True
         return 0, 0
+    if warn_state is not None:
+        warn_state["no_csv"] = False
 
     min_date = str(cfg.get("min_date", "2026-12-01"))
     batch_size = int(cfg.get("batch_size", 100))
@@ -417,15 +437,19 @@ def main() -> int:
     poll_sec = float(cfg.get("poll_interval_sec", 2.0))
 
     print(f"[YY8] Watching: {yy8_dir} (min_date={cfg.get('min_date', '2026-12-01')}) -> {cfg['server_url']}", flush=True)
+    initial_csvs = discover_csv_files(yy8_dir)
+    if initial_csvs:
+        print(f"[YY8] Found {len(initial_csvs)} CSV file(s): {', '.join(p.name for p in initial_csvs)}", flush=True)
 
     first_pass = True
+    warn_state: dict[str, bool] = {}
     while True:
-        sent, skipped = sync_once(cfg, state, img_cache, dry_run=args.dry_run)
+        sent, skipped = sync_once(cfg, state, img_cache, dry_run=args.dry_run, warn_state=warn_state)
         if sent > 0 or skipped > 0:
             if not args.dry_run:
                 save_state(state_path, state)
             print(f"[YY8] Synced={sent}, Skipped(<min_date)={skipped}", flush=True)
-        elif first_pass:
+        elif first_pass and initial_csvs:
             print("[YY8] Up to date (0 new rows).", flush=True)
         first_pass = False
         if args.once or args.dry_run:
