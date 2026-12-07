@@ -281,7 +281,15 @@ def sync_once(
 ) -> tuple[int, int]:
     yy8_dir = Path(cfg["yy8_dir"])
     furukawa_dir = yy8_dir / "Furukawa"
-    if not furukawa_dir.exists():
+    if not yy8_dir.exists():
+        print(f"[WARN] yy8_dir does not exist: {yy8_dir}", file=sys.stderr, flush=True)
+        return 0, 0
+    csv_files = sorted(furukawa_dir.glob("*.csv")) if furukawa_dir.exists() else []
+    if not csv_files:
+        # Fallback: search directly in yy8_dir or nested subfolders
+        csv_files = sorted(yy8_dir.rglob("*.csv"))
+    if not csv_files:
+        print(f"[WARN] No CSV files found under {furukawa_dir} or {yy8_dir}", file=sys.stderr, flush=True)
         return 0, 0
 
     min_date = str(cfg.get("min_date", "2026-12-01"))
@@ -297,7 +305,7 @@ def sync_once(
     total_sent = 0
     total_skipped_old = 0
 
-    for csv_path in sorted(furukawa_dir.glob("*.csv")):
+    for csv_path in csv_files:
         key = str(csv_path)
         try:
             file_size = csv_path.stat().st_size
@@ -408,14 +416,18 @@ def main() -> int:
     img_cache = ImageIndexCache(yy8_dir)
     poll_sec = float(cfg.get("poll_interval_sec", 2.0))
 
-    print(f"[YY8] Watching: {yy8_dir} (min_date={cfg.get('min_date', '2026-12-01')}) -> {cfg['server_url']}")
+    print(f"[YY8] Watching: {yy8_dir} (min_date={cfg.get('min_date', '2026-12-01')}) -> {cfg['server_url']}", flush=True)
 
+    first_pass = True
     while True:
         sent, skipped = sync_once(cfg, state, img_cache, dry_run=args.dry_run)
         if sent > 0 or skipped > 0:
             if not args.dry_run:
                 save_state(state_path, state)
             print(f"[YY8] Synced={sent}, Skipped(<min_date)={skipped}", flush=True)
+        elif first_pass:
+            print("[YY8] Up to date (0 new rows).", flush=True)
+        first_pass = False
         if args.once or args.dry_run:
             break
         time.sleep(poll_sec)
